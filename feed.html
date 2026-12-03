@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Following - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+  body{background:#1f1d1a;color:#fff;margin:0}
+  body.hasnav{padding-bottom:0}
+  .feed{height:calc(100vh - 66px);height:calc(100dvh - 66px);overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain}
+  .fi{height:calc(100vh - 66px);height:calc(100dvh - 66px);scroll-snap-align:start;scroll-snap-stop:always;position:relative}
+  .fi > a.pic{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+  .fi img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+  .fo{position:absolute;left:0;right:0;bottom:0;padding:70px 18px 18px;background:linear-gradient(transparent,rgba(0,0,0,.78))}
+  .fo .fa{color:#fff;font-weight:600;text-decoration:none;display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .fo .av2{width:34px;height:34px;border-radius:50%;background:var(--card);color:var(--ink);display:flex;align-items:center;justify-content:center;font-weight:600}
+  .fo b{display:block;font-size:1.05rem;font-weight:500}
+  .fo p{margin:4px 0 0;font-size:.85rem;color:#e3ddd2;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .msgbox{height:calc(100vh - 66px);height:calc(100dvh - 66px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;gap:16px;color:#e3ddd2}
+  .msgbox .btn{background:#fff;color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="feed" id="feed"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const msg = (t, href, label) => `<div class="msgbox"><p>${esc(t)}</p>${href ? `<a class="btn" href="${href}">${label}</a>` : ""}</div>`;
+
+  (async () => {
+    const feed = $("feed");
+    const sess = (await db.auth.getSession()).data.session;
+    if(!sess){ feed.innerHTML = msg("Log in to see new art from the artists you follow.", "login.html", "Log in"); return; }
+    const f = await db.from("follows").select("artist_id").eq("follower_id", sess.user.id);
+    if(f.error){ feed.innerHTML = msg("Could not load: " + f.error.message); return; }
+    const ids = f.data.map(x => x.artist_id);
+    if(!ids.length){ feed.innerHTML = msg("You're not following any artists yet.", "artists.html", "Find artists"); return; }
+    const w = await db.from("artworks").select("id,title,description,image_url,artist_id,made_with_ai,profiles(name)").in("artist_id", ids).order("created_at", {ascending:false});
+    if(w.error){ feed.innerHTML = msg("Could not load: " + w.error.message); return; }
+    if(!w.data.length){ feed.innerHTML = msg("The artists you follow haven't posted anything yet."); return; }
+    feed.innerHTML = w.data.map(x => {
+      const nm = (x.profiles && x.profiles.name) || "Artist";
+      return `<section class="fi">
+        <a class="pic" href="index.html?art=${x.id}"><img src="${esc(x.image_url)}" alt="${esc(x.title)}" loading="lazy"></a>
+        <div class="fo">
+          <a class="fa" href="artist.html?id=${x.artist_id}"><span class="av2">${esc(nm.charAt(0).toUpperCase())}</span>${esc(nm)}</a>
+          <b>${esc(x.title)}${x.made_with_ai ? " · AI" : ""}</b>
+          ${x.description ? `<p>${esc(x.description)}</p>` : ""}
+        </div>
+      </section>`;
+    }).join("");
+  })();
+</script>
+<script src="nav.js"></script>
+</body>
+</html>

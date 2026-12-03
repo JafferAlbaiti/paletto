@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit profile - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <button class="back" id="back" aria-label="Back">&larr;</button>
+  <b>Edit profile</b>
+  <span style="width:30px"></span>
+</div>
+<div class="cover" id="cover"><button class="chg" id="chgCover" type="button">Change background</button></div>
+<div class="avedit">
+  <div class="av" id="av"></div>
+  <button class="linkbtn" id="chgAv" type="button">Change photo</button>
+</div>
+<input type="file" id="fAv" accept="image/*" hidden>
+<input type="file" id="fCover" accept="image/*" hidden>
+
+<div class="form">
+  <p class="msg" id="welcome" style="display:none">Welcome to Paletto! Pick a username to finish setting up your profile.</p>
+  <form id="pf">
+    <label class="hint">Name</label>
+    <input id="name" required placeholder="Your name or artist name">
+    <label class="hint">Username</label>
+    <input id="un" required placeholder="username" autocapitalize="none" autocomplete="off">
+    <p class="hint">3 to 20 characters: letters, numbers or underscores. This becomes your shareable link.</p>
+    <label class="hint">City, Country</label>
+    <input id="city" placeholder="e.g. Mbale, Uganda">
+    <label class="hint">Bio</label>
+    <textarea id="bio" rows="3" maxlength="200" placeholder="Tell people about your art"></textarea>
+    <label class="hint">WhatsApp (optional)</label>
+    <input id="wa" inputmode="numeric" placeholder="e.g. 256700123456">
+    <p class="hint">Optional. If you add it, visitors see a WhatsApp button on your profile. Leave it empty to keep your number private.</p>
+    <button class="btn">Save</button>
+  </form>
+  <p class="msg" id="msg"></p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  function say(t, bad){ const m = $("msg"); m.textContent = t; m.style.color = bad ? "#b00020" : "#2b7a3d"; }
+  let uid = null, avatarBlob = null, coverBlob = null, avatarUrl = null, coverUrl = null;
+
+  function crop(file, w, h){
+    return new Promise((ok, no) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        const s = Math.max(w / img.width, h / img.height), dw = img.width * s, dh = img.height * s;
+        c.getContext("2d").drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        URL.revokeObjectURL(url);
+        c.toBlob(b => b ? ok(b) : no(new Error("Could not read image")), "image/jpeg", 0.85);
+      };
+      img.onerror = () => no(new Error("That file is not a valid image"));
+      img.src = url;
+    });
+  }
+  function paintAv(src){ $("av").innerHTML = src ? '<img src="' + esc(src) + '" alt="">' : esc(($("name").value || "?").charAt(0).toUpperCase()); }
+  function paintCover(src){ $("cover").style.backgroundImage = src ? 'url("' + src + '")' : ""; }
+
+  $("chgAv").onclick = () => $("fAv").click();
+  $("av").onclick = () => $("fAv").click();
+  $("chgCover").onclick = () => $("fCover").click();
+  $("fAv").onchange = async e => { const f = e.target.files[0]; if(!f) return; try{ avatarBlob = await crop(f, 400, 400); paintAv(URL.createObjectURL(avatarBlob)); }catch(err){ say(err.message, true); } };
+  $("fCover").onchange = async e => { const f = e.target.files[0]; if(!f) return; try{ coverBlob = await crop(f, 1200, 500); paintCover(URL.createObjectURL(coverBlob)); }catch(err){ say(err.message, true); } };
+  $("un").oninput = e => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""); };
+  $("back").onclick = () => { if(history.length > 1) history.back(); else location.href = "index.html"; };
+
+  async function upload(blob, prefix){
+    const path = uid + "/" + prefix + "_" + Date.now() + ".jpg";
+    const up = await db.storage.from("artworks").upload(path, blob, {contentType:"image/jpeg"});
+    if(up.error) throw up.error;
+    return db.storage.from("artworks").getPublicUrl(path).data.publicUrl;
+  }
+
+  $("pf").onsubmit = async e => {
+    e.preventDefault();
+    const un = $("un").value.trim().toLowerCase();
+    if(!/^[a-z0-9_]{3,20}$/.test(un)) return say("Username must be 3 to 20 characters: letters, numbers or underscores.", true);
+    say("Saving...");
+    try{
+      if(avatarBlob){ avatarUrl = await upload(avatarBlob, "avatar"); avatarBlob = null; }
+      if(coverBlob){ coverUrl = await upload(coverBlob, "cover"); coverBlob = null; }
+      const row = {id:uid, name:$("name").value.trim(), username:un, city:$("city").value.trim(), bio:$("bio").value.trim(), whatsapp:$("wa").value.replace(/\D/g, "") || null, avatar_url:avatarUrl, cover_url:coverUrl};
+      const r = await db.from("profiles").upsert(row);
+      if(r.error){ if(r.error.code === "23505") return say("That username is taken. Try another one.", true); throw r.error; }
+      location.href = "artist.html?id=" + uid;
+    }catch(err){ say(err.message, true); }
+  };
+
+  (async () => {
+    const s = (await db.auth.getSession()).data.session;
+    if(!s){ location.replace("login.html"); return; }
+    uid = s.user.id;
+    const p = (await db.from("profiles").select("*").eq("id", uid).maybeSingle()).data;
+    if(p){
+      $("name").value = p.name || ""; $("un").value = p.username || ""; $("city").value = p.city || "";
+      $("bio").value = p.bio || ""; $("wa").value = p.whatsapp || "";
+      avatarUrl = p.avatar_url; coverUrl = p.cover_url;
+    }
+    if(!p || !p.username) $("welcome").style.display = "block";
+    paintAv(avatarUrl); paintCover(coverUrl);
+  })();
+</script>
+</body>
+</html>

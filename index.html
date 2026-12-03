@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <a class="logo" href="index.html">Paletto<i></i></a>
+  <a class="btn" id="joinbtn" href="login.html">Join as an artist</a>
+</div>
+
+<div class="hero">
+  <h1>Discover art.<br>Meet the artists.</h1>
+  <p>A home for East African creators to show their work and get hired.</p>
+</div>
+
+<div class="wrap">
+  <input class="search" id="q" placeholder="Search art or artists..." readonly onclick="location.href='search.html'" onfocus="location.href='search.html'">
+  <div class="seg" id="seg"><button class="on" data-m="you">For you</button><button data-m="new">Latest</button><button data-m="sale">For sale</button></div>
+  <div class="chips" id="chips"></div>
+  <div class="grid" id="grid"><div class="empty">Loading...</div></div>
+</div>
+
+<div class="pin" id="pin">
+  <button class="pin-back" id="back" aria-label="Back">&larr;</button>
+  <div class="pin-in">
+    <img class="pin-img" id="pimg" alt="">
+    <div class="pin-body">
+      <h2 id="pt"></h2>
+      <div class="acts">
+        <button class="act" id="lk"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span id="lkn">0</span></button>
+        <button class="act" id="sv"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span id="svt">Save</span></button>
+        <button class="act" id="sh"><svg viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg><span>Share</span></button>
+      </div>
+      <a class="pin-artist" id="pa" href="#">
+        <span class="pin-av" id="pav"></span>
+        <span><b id="pn"></b><small id="pc"></small></span>
+      </a>
+      <div class="sale" id="salebox" style="display:none"></div>
+      <p class="pin-desc" id="pd"></p>
+      <button class="rp" id="rp">Report this artwork</button>
+      <div class="cm">
+        <h3 id="cmh">Comments</h3>
+        <div class="cmform"><textarea id="cmt" rows="1" maxlength="500" placeholder="Add a comment..."></textarea><button class="btn" id="cmp">Post</button></div>
+        <div id="cml"></div>
+      </div>
+    </div>
+    <div class="more"><h3>More like this</h3><div class="grid" id="more"></div></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="rec.js"></script>
+<script>
+  const cats = ["All","Painting","Drawing","Digital","Photography","Sculpture","Illustration","Graphic Design","Crafts","Fashion & Textile","Animation","Mixed Media","Calligraphy"];
+  let cat = "All", mode = "you", art = [], sig = null, order = {}, isOpen = false, dirty = false;
+  let me = null, cur = null, liked = false, saved = false, likeN = 0, cmList = [];
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const who = x => (x.profiles && x.profiles.name) || "Artist";
+  const money = x => (x.currency || "") + " " + Number(x.price).toLocaleString("en-US");
+  const forSale = x => x.price != null && !x.sold;
+
+  function cardHTML(x){
+    const pr = x.price == null ? "" : (x.sold ? '<small class="price sold">Sold</small>' : '<small class="price">' + esc(money(x)) + '</small>');
+    return `<button class="card" data-id="${x.id}">
+      <div class="mat">
+        <span class="tag">${esc(x.category)}${x.made_with_ai ? " · AI" : ""}</span>
+        <img src="${esc(x.image_url)}" alt="${esc(x.title)}" loading="lazy">
+      </div>
+      <div class="foot">
+        <div><b>${esc(x.title)}</b><small>${esc(who(x))}</small>${pr}</div>
+        <span class="go">&#8599;</span>
+      </div>
+    </button>`;
+  }
+
+  function rank(){ order = {}; Rec.forYou(art, sig, me).forEach((w, i) => { order[w.id] = i; }); }
+
+  function draw(){
+    let list = art.filter(x => cat === "All" || x.category === cat);
+    if(mode === "sale") list = list.filter(forSale);
+    else if(mode === "you") list = list.slice().sort((a, b) => (order[a.id] ?? 9999) - (order[b.id] ?? 9999));
+    $("grid").innerHTML = list.length ? list.map(cardHTML).join("") : '<div class="empty">' + (mode === "sale" ? "Nothing for sale right now." : "No artworks found.") + '</div>';
+  }
+
+  function paintActs(){
+    $("lk").classList.toggle("on", liked);
+    $("sv").classList.toggle("on", saved);
+    $("lkn").textContent = likeN;
+    $("svt").textContent = saved ? "Saved" : "Save";
+  }
+  function loadActs(x){
+    cur = x; liked = sig.mine.has(x.id); saved = sig.saved.has(x.id);
+    likeN = sig.counts[x.id] || 0;
+    paintActs();
+  }
+  async function flip(btn, table, isOn){
+    if(!me){ location.href = "login.html"; return null; }
+    if(!cur) return null;
+    btn.disabled = true;
+    const r = isOn
+      ? await db.from(table).delete().eq("user_id", me).eq("artwork_id", cur.id)
+      : await db.from(table).insert({user_id:me, artwork_id:cur.id});
+    btn.disabled = false;
+    if(r.error){ alert(r.error.message); return null; }
+    return !isOn;
+  }
+  $("lk").onclick = async () => {
+    const v = await flip($("lk"), "likes", liked); if(v === null) return;
+    liked = v; likeN += v ? 1 : -1;
+    if(v){ sig.counts[cur.id] = (sig.counts[cur.id] || 0) + 1; sig.mine.add(cur.id); }
+    else { sig.counts[cur.id] = Math.max(0, (sig.counts[cur.id] || 1) - 1); sig.mine.delete(cur.id); }
+    dirty = true; paintActs();
+  };
+  $("sv").onclick = async () => {
+    const v = await flip($("sv"), "saves", saved); if(v === null) return;
+    saved = v; if(v) sig.saved.add(cur.id); else sig.saved.delete(cur.id);
+    dirty = true; paintActs();
+  };
+  $("sh").onclick = async () => {
+    if(!cur) return;
+    const link = location.origin + location.pathname + "?art=" + cur.id;
+    try{ if(navigator.share){ await navigator.share({title: cur.title + " on Paletto", url: link}); return; } }catch(e){ return; }
+    try{ await navigator.clipboard.writeText(link); alert("Link copied!"); }catch(e){ prompt("Copy this link:", link); }
+  };
+
+  function ago(t){
+    const s = Math.max(1, (Date.now() - new Date(t).getTime()) / 1000);
+    if(s < 60) return "now";
+    if(s < 3600) return Math.floor(s / 60) + "m";
+    if(s < 86400) return Math.floor(s / 3600) + "h";
+    return Math.floor(s / 86400) + "d";
+  }
+  async function loadComments(x){
+    $("cml").innerHTML = ""; $("cmh").textContent = "Comments"; cmList = [];
+    const r = await db.from("comments").select("id,body,created_at,user_id,profiles(name,username,avatar_url)").eq("artwork_id", x.id).order("created_at", {ascending:true});
+    if(cur !== x) return;
+    if(r.error){ $("cml").innerHTML = '<p style="color:var(--muted)">Could not load comments.</p>'; return; }
+    cmList = r.data; paintComments();
+  }
+  function paintComments(){
+    $("cmh").textContent = "Comments" + (cmList.length ? " (" + cmList.length + ")" : "");
+    $("cml").innerHTML = cmList.length ? cmList.map(c => {
+      const p = c.profiles || {}, nm = p.name || "Artist";
+      const av = p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc(nm.charAt(0).toUpperCase());
+      const mine = c.user_id === me, canDel = mine || (cur && cur.artist_id === me);
+      return '<div class="cmi"><a class="ca" href="artist.html?id=' + c.user_id + '">' + av + '</a><div class="cmb"><b>' + esc(nm) + '</b><small>' + ago(c.created_at) + '</small><p>' + esc(c.body) + '</p>' + (canDel ? '<button class="cx" data-d="' + c.id + '">Delete</button>' : "") + (!mine ? '<button class="cx" data-r="' + c.id + '">Report</button>' : "") + '</div></div>';
+    }).join("") : '<p style="color:var(--muted);font-size:.9rem">No comments yet. Be the first.</p>';
+  }
+  $("cmp").onclick = async () => {
+    if(!me){ location.href = "login.html"; return; }
+    const body = $("cmt").value.trim(); if(!body || !cur) return;
+    const x = cur; $("cmp").disabled = true;
+    const pr = await db.from("profiles").select("id").eq("id", me).maybeSingle();
+    if(!pr.data){ $("cmp").disabled = false; alert("Set up your profile first so people know who you are."); location.href = "edit.html"; return; }
+    const r = await db.from("comments").insert({artwork_id:x.id, user_id:me, body}).select("id,body,created_at,user_id,profiles(name,username,avatar_url)").single();
+    $("cmp").disabled = false;
+    if(r.error){ alert(r.error.message); return; }
+    if(cur !== x) return;
+    $("cmt").value = ""; cmList.push(r.data); paintComments();
+  };
+  async function sendReport(type, id){
+    if(!me){ location.href = "login.html"; return; }
+    const why = prompt("Why are you reporting this? (for example: spam, stolen art, inappropriate)");
+    if(!why || !why.trim()) return;
+    const r = await db.from("reports").insert({reporter_id:me, target_type:type, target_id:String(id), reason:why.trim().slice(0, 300)});
+    alert(r.error ? r.error.message : "Thank you. We will review this report.");
+  }
+  $("cml").onclick = async e => {
+    const d = e.target.dataset.d, rp = e.target.dataset.r;
+    if(d){
+      if(!confirm("Delete this comment?")) return;
+      const r = await db.from("comments").delete().eq("id", d);
+      if(r.error){ alert(r.error.message); return; }
+      cmList = cmList.filter(c => String(c.id) !== d); paintComments();
+    } else if(rp){ sendReport("comment", rp); }
+  };
+  $("rp").onclick = () => { if(cur) sendReport("artwork", cur.id); };
+
+  function paintSale(x){
+    const sb = $("salebox");
+    if(x.price == null){ sb.style.display = "none"; return; }
+    const msg = encodeURIComponent(`Hi, I'm interested in "${x.title}" (${money(x)}) on Paletto.`);
+    sb.innerHTML = x.sold ? '<div class="pr">Sold</div>' :
+      `<div class="pr">${esc(money(x))}</div>` + (x.artist_id === me ? "" :
+      `<a class="btn" href="chat.html?u=${x.artist_id}&m=${msg}">Message to buy</a><p class="hint">Paletto does not process payments. Agree the details with the artist, and be careful about paying in advance.</p>`);
+    sb.style.display = "block";
+  }
+
+  function openArt(id){
+    const x = art.find(a => String(a.id) === String(id)); if(!x) return;
+    $("pimg").src = x.image_url; $("pimg").alt = x.title;
+    $("pt").textContent = x.title;
+    $("pa").href = "artist.html?id=" + x.artist_id;
+    $("pav").textContent = who(x).charAt(0).toUpperCase();
+    $("pn").textContent = who(x);
+    $("pc").textContent = x.category + (x.made_with_ai ? " · Made with AI" : "");
+    $("pd").innerHTML = esc(x.description || "") + (x.credit ? "<br><small>Credit: " + esc(x.credit) + "</small>" : "");
+    window.moreFor = x; const showMore = () => { if(window.moreFor === x) $("more").innerHTML = Rec.related(x, art, sig).slice(0, 8).map(cardHTML).join(""); }; showMore(); Rec.loadCo(x.id, sig).then(showMore);
+    loadActs(x); paintSale(x); loadComments(x);
+    if(!isOpen){ try{ history.pushState({pin:1}, ""); }catch(e){} isOpen = true; }
+    $("pin").classList.add("show"); $("pin").scrollTop = 0;
+    document.body.style.overflow = "hidden";
+  }
+  function hidePin(){
+    isOpen = false; $("pin").classList.remove("show"); document.body.style.overflow = "";
+    if(dirty){ dirty = false; rank(); draw(); }
+  }
+
+  const tap = e => { const c = e.target.closest(".card"); if(c) openArt(c.dataset.id); };
+  $("grid").onclick = tap;
+  $("more").onclick = tap;
+  $("back").onclick = () => { if(isOpen){ try{ history.back(); }catch(e){ hidePin(); } } };
+  window.onpopstate = hidePin;
+  document.onkeydown = e => { if(e.key === "Escape" && isOpen) $("back").click(); };
+
+  $("chips").innerHTML = cats.map((c, i) => `<button class="chip ${i === 0 ? "on" : ""}" data-c="${c}">${c}</button>`).join("");
+  $("chips").onclick = e => {
+    if(!e.target.dataset.c) return;
+    cat = e.target.dataset.c;
+    document.querySelectorAll(".chip").forEach(b => b.classList.toggle("on", b.dataset.c === cat));
+    draw();
+  };
+  $("seg").onclick = e => {
+    const m = e.target.dataset.m; if(!m) return;
+    mode = m;
+    document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+    draw();
+  };
+
+  (async () => {
+    const s = (await db.auth.getSession()).data.session;
+    me = s ? s.user.id : null;
+    if(me) $("joinbtn").style.display = "none";
+    const r = await db.from("artworks")
+      .select("id,title,category,image_url,artist_id,description,credit,made_with_ai,created_at,price,currency,sold,profiles(name)")
+      .order("created_at", {ascending:false});
+    if(r.error){ $("grid").innerHTML = '<div class="empty">Could not load art: ' + esc(r.error.message) + '</div>'; return; }
+    art = r.data;
+    sig = await Rec.signals(me);
+    rank(); draw();
+    const want = new URLSearchParams(location.search).get("art");
+    if(want) openArt(want);
+  })();
+</script>
+<script src="inbox-icon.js"></script>
+<script src="nav.js"></script>
+</body>
+</html>

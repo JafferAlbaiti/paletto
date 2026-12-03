@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile - Paletto</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="empty" style="padding:80px">Loading...</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  (async () => {
+    const s = (await db.auth.getSession()).data.session;
+    if(!s){ location.replace("login.html"); return; }
+    const p = (await db.from("profiles").select("id,username").eq("id", s.user.id).maybeSingle()).data;
+    if(!p || !p.username){ location.replace("edit.html"); return; }
+    location.replace("artist.html?id=" + s.user.id);
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <a class="logo" href="index.html">Paletto<i></i></a>
+  <a class="btn" id="joinbtn" href="login.html">Join as an artist</a>
+</div>
+<div id="page"><div class="empty" style="padding:60px">Loading...</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const $ = id => document.getElementById(id);
+  const notFound = '<div class="empty" style="padding:60px">Profile not found. <a href="artists.html">Browse artists</a></div>';
+
+  (async () => {
+    const page = $("page");
+    const params = new URLSearchParams(location.search);
+    const sess = (await db.auth.getSession()).data.session;
+    const me = sess ? sess.user.id : null;
+    if(me) $("joinbtn").style.display = "none";
+
+    let q = db.from("profiles").select("*");
+    if(params.get("id")) q = q.eq("id", params.get("id"));
+    else if(params.get("u")) q = q.eq("username", params.get("u").toLowerCase());
+    else { page.innerHTML = notFound; return; }
+    const p = (await q.maybeSingle()).data;
+    if(!p){ page.innerHTML = notFound; return; }
+
+    const id = p.id, own = me === id;
+    const works = (await db.from("artworks").select("*").eq("artist_id", id).order("created_at", {ascending:false})).data || [];
+    const fr = await db.from("follows").select("artist_id", {count:"exact", head:true}).eq("artist_id", id);
+    const fg = await db.from("follows").select("artist_id", {count:"exact", head:true}).eq("follower_id", id);
+    let followers = fr.count || 0, following = false;
+    const followingCount = fg.count || 0;
+    if(me && !own){
+      const f = await db.from("follows").select("artist_id").eq("follower_id", me).eq("artist_id", id).maybeSingle();
+      following = !!f.data;
+    }
+    document.title = p.name + " - Paletto";
+
+    const cover = p.cover_url ? '<div class="cover" style="background-image:url(\'' + esc(p.cover_url) + '\')"></div>' : "";
+    const av = '<div class="av">' + (p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc(p.name.charAt(0).toUpperCase())) + '</div>';
+    const un = p.username ? '<div class="un">@' + esc(p.username) + '</div>' : "";
+    const hire = p.whatsapp ? '<a class="btn alt" href="https://wa.me/' + esc(p.whatsapp) + '?text=' + encodeURIComponent("Hi " + p.name + ", I found you on Paletto.") + '">WhatsApp</a>' : "";
+    const action = own ? '<a class="btn" href="edit.html">Edit profile</a>' : '<button class="btn" id="fbtn"></button><a class="btn alt" href="chat.html?u=' + id + '">Message</a>';
+    const tabs = own ? '<div class="tabs" id="ptabs" style="justify-content:center"><button class="tab on" data-t="works">Artworks</button><button class="tab" data-t="liked">Liked</button><button class="tab" data-t="saved">Saved</button></div>' : "";
+
+    page.innerHTML = cover + '<div class="prof">' + av +
+      '<h1>' + esc(p.name) + '</h1>' + un +
+      '<div class="city">' + esc(p.city) + '</div>' +
+      '<div class="stats"><div><b>' + followingCount + '</b><span>Following</span></div><div><b id="fc">' + followers + '</b><span>Followers</span></div><div><b>' + works.length + '</b><span>Artworks</span></div></div>' +
+      (p.bio ? '<p class="bio">' + esc(p.bio) + '</p>' : "") +
+      '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">' + action + '<button class="btn alt" id="sbtn">Share</button>' + hire + '</div></div>' +
+      tabs + '<div class="wrap"><div class="grid" id="grid"></div>' +
+      (own ? '<div style="text-align:center;padding:0 0 30px"><button class="linkbtn" id="out">Log out</button><br><br><a class="linkbtn" style="font-size:.8rem" href="terms.html">Terms &amp; Privacy</a> &nbsp;·&nbsp; <button class="linkbtn" style="font-size:.8rem;color:#b00020" id="del">Delete account</button></div>' : "") + '</div>';
+
+    const cardOf = (w, o) => '<div class="cw"><a class="card" href="index.html?art=' + w.id + '"><div class="mat"><span class="tag">' + esc(w.category) + (w.made_with_ai ? " · AI" : "") + '</span><img src="' + esc(w.image_url) + '" alt="' + esc(w.title) + '" loading="lazy"></div><div class="foot"><div><b>' + esc(w.title) + '</b>' + (o.by ? '<small>' + esc(w.profiles ? w.profiles.name : "Artist") + '</small>' : "") + (w.price != null ? '<small class="price' + (w.sold ? ' sold' : '') + '">' + (w.sold ? "Sold" : esc((w.currency || "") + " " + Number(w.price).toLocaleString("en-US"))) + '</small>' : "") + '</div><span class="go">&#8599;</span></div></a>' + (o.del ? '<button class="del" data-id="' + w.id + '">Delete</button>' + (w.price != null ? '<button class="del" style="margin-left:6px;border-color:var(--ink);color:var(--ink)" data-sold="' + w.id + '" data-state="' + (w.sold ? 1 : 0) + '">' + (w.sold ? "Mark available" : "Mark sold") + '</button>' : "") : "") + '</div>';
+
+    const cache = {};
+    async function show(t){
+      document.querySelectorAll("#ptabs .tab").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+      const g = $("grid");
+      if(t === "works"){
+        g.innerHTML = works.length ? works.map(w => cardOf(w, {del:own})).join("") : '<div class="empty">' + (own ? "No artworks yet. Tap + to share your first one." : "No artworks yet.") + '</div>';
+        return;
+      }
+      if(!cache[t]){
+        g.innerHTML = '<div class="empty">Loading...</div>';
+        const r = await db.from(t === "liked" ? "likes" : "saves").select("artwork_id,artworks(id,title,category,image_url,made_with_ai,artist_id,profiles(name))").eq("user_id", me).order("created_at", {ascending:false});
+        if(r.error){ g.innerHTML = '<div class="empty">' + esc(r.error.message) + '</div>'; return; }
+        cache[t] = r.data.map(x => x.artworks).filter(Boolean);
+      }
+      g.innerHTML = cache[t].length ? cache[t].map(w => cardOf(w, {by:true})).join("") : '<div class="empty">' + (t === "liked" ? "Artworks you like will appear here." : "Artworks you save will appear here.") + '</div>';
+    }
+    show("works");
+    if(own) $("ptabs").onclick = e => { const t = e.target.dataset.t; if(t) show(t); };
+
+    function paint(){
+      $("fc").textContent = followers;
+      const b = $("fbtn"); if(!b) return;
+      b.textContent = following ? "Following" : "Follow";
+      b.className = following ? "btn alt" : "btn";
+    }
+    paint();
+    const fb = $("fbtn");
+    if(fb) fb.onclick = async () => {
+      if(!me){ location.href = "login.html"; return; }
+      fb.disabled = true;
+      if(following){
+        const r = await db.from("follows").delete().eq("follower_id", me).eq("artist_id", id);
+        if(r.error) alert(r.error.message); else { following = false; followers--; }
+      } else {
+        const r = await db.from("follows").insert({follower_id:me, artist_id:id});
+        if(r.error) alert(r.error.message); else { following = true; followers++; }
+      }
+      fb.disabled = false; paint();
+    };
+
+    $("sbtn").onclick = async () => {
+      const link = location.origin + location.pathname + (p.username ? "?u=" + p.username : "?id=" + id);
+      try{ if(navigator.share){ await navigator.share({title: p.name + " on Paletto", url: link}); return; } }catch(e){ return; }
+      try{ await navigator.clipboard.writeText(link); alert("Link copied!"); }catch(e){ prompt("Copy this link:", link); }
+    };
+
+    if(own){
+      $("grid").onclick = async e => {
+        const sid = e.target.dataset.sold;
+if(sid){
+  const r = await db.from("artworks").update({sold: e.target.dataset.state !== "1"}).eq("id", sid);
+  if(r.error) return alert(r.error.message);
+  location.reload(); return;
+}
+const aid = e.target.dataset.id; if(!aid) return;
+        if(!confirm("Delete this artwork?")) return;
+        const r = await db.from("artworks").delete().eq("id", aid);
+        if(r.error) return alert(r.error.message);
+        location.reload();
+      };
+      $("out").onclick = async () => { await db.auth.signOut(); location.href = "index.html"; };
+$("del").onclick = async () => {
+  if(!confirm("Delete your account? Your profile, artworks, comments and messages will be permanently removed. This cannot be undone.")) return;
+  if(prompt("Type DELETE to confirm") !== "DELETE") return;
+  const r = await db.rpc("delete_me");
+  if(r.error) return alert(r.error.message);
+  try{ await db.auth.signOut(); }catch(e){}
+  alert("Your account has been deleted."); location.href = "index.html";
+};
+    }
+  })();
+</script>
+<script src="inbox-icon.js"></script>
+<script src="nav.js"></script>
+</body>
+</html>

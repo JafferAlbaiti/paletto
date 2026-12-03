@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messages - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <button class="back" id="back" aria-label="Back">&larr;</button>
+  <b>Messages</b>
+  <span style="width:30px"></span>
+</div>
+<p style="text-align:center;padding:0 24px;margin:4px 0 0;color:var(--muted);font-size:.78rem">Messages are private between you and the other person. Never share passwords or payment details.</p>
+<div class="list" id="list"><div class="empty" style="padding:40px">Loading...</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  $("back").onclick = () => { if(history.length > 1) history.back(); else location.href = "index.html"; };
+  function ago(t){
+    const s = Math.max(1, (Date.now() - new Date(t).getTime()) / 1000);
+    if(s < 60) return "now";
+    if(s < 3600) return Math.floor(s / 60) + "m";
+    if(s < 86400) return Math.floor(s / 3600) + "h";
+    return Math.floor(s / 86400) + "d";
+  }
+
+  let busy = false, started = false;
+  async function load(){
+    if(busy) return; busy = true;
+    try{
+      const s = (await db.auth.getSession()).data.session;
+      if(!s){ location.replace("login.html"); return; }
+      const me = s.user.id;
+      const r = await db.from("messages").select("id,from_id,to_id,body,created_at,read_at").order("created_at", {ascending:false}).limit(400);
+      if(r.error){ $("list").innerHTML = '<div class="empty">Could not load: ' + esc(r.error.message) + '</div>'; return; }
+      const conv = {};
+      r.data.forEach(m => {
+        const o = m.from_id === me ? m.to_id : m.from_id;
+        if(!conv[o]) conv[o] = {last:m, unread:0};
+        if(m.to_id === me && !m.read_at) conv[o].unread++;
+      });
+      const ids = Object.keys(conv);
+      if(!ids.length){ $("list").innerHTML = '<div class="empty" style="padding:50px 24px">No messages yet. Open an artist\'s profile and tap Message.</div>'; return; }
+      const pr = await db.from("profiles").select("id,name,username,avatar_url").in("id", ids);
+      const byId = {}; (pr.data || []).forEach(p => byId[p.id] = p);
+      $("list").innerHTML = ids.filter(id => byId[id]).map(id => {
+        const p = byId[id], c = conv[id];
+        const av = p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc((p.name || "?").charAt(0).toUpperCase());
+        return '<a class="urow" href="chat.html?u=' + id + '"><span class="uav">' + av + '</span><span style="flex:1;min-width:0"><b>' + esc(p.name) + '</b><span class="cvp ' + (c.unread ? "un" : "") + '">' + (c.last.from_id === me ? "You: " : "") + esc(c.last.body) + '</span></span><span class="cvm">' + ago(c.last.created_at) + (c.unread ? '<br><span class="badge">' + c.unread + '</span>' : "") + '</span></a>';
+      }).join("");
+    } finally { busy = false; }
+  }
+
+  load().then(() => { started = true; });
+  window.addEventListener("pageshow", () => { if(started) load(); });
+  document.addEventListener("visibilitychange", () => { if(!document.hidden && started) load(); });
+  window.addEventListener("focus", () => { if(started) load(); });
+</script>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<>
+<div class="sbar">
+  <button class="back" id="back" aria-label="Back">&larr;</button>
+  <input id="q" placeholder="Search art or artists..." autocomplete="off" enterkeyhint="search">
+  <button class="go2" id="go">Search</button>
+</div>
+<div class="sug" id="sug"></div>
+<div id="results" style="display:none">
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-t="top">Top</button>
+    <button class="tab" data-t="users">Users</button>
+    <button class="tab" data-t="art">Artworks</button>
+  </div>
+  <div id="body"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const cats = ["Painting","Drawing","Digital","Photography","Sculpture","Illustration","Graphic Design","Crafts","Fashion & Textile","Animation","Mixed Media","Calligraphy"];
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  let people = [], works = [], tab = "top", term = "";
+
+  const nameOf = id => { const p = people.find(x => x.id === id); return p ? p.name : "Artist"; };
+  const countOf = id => works.filter(w => w.artist_id === id).length;
+  const has = (s, q) => (s || "").toLowerCase().includes(q);
+
+  function recent(){ try{ return JSON.parse(localStorage.getItem("pal_recent") || "[]"); }catch(e){ return []; } }
+  function saveRecent(t){ try{ const r = recent().filter(x => x.toLowerCase() !== t.toLowerCase()); r.unshift(t); localStorage.setItem("pal_recent", JSON.stringify(r.slice(0,6))); }catch(e){} }
+  function clearRecent(){ try{ localStorage.removeItem("pal_recent"); }catch(e){} showSuggestions(); }
+
+  function item(label, val, sub){
+    return `<button data-v="${esc(val)}"><span class="ic">&#128269;</span><span>${label}${sub ? "<small>" + esc(sub) + "</small>" : ""}</span></button>`;
+  }
+  function hl(text, q){
+    const i = text.toLowerCase().indexOf(q.toLowerCase());
+    if(i < 0 || !q) return esc(text);
+    return esc(text.slice(0, i)) + '<span class="m">' + esc(text.slice(i, i + q.length)) + '</span>' + esc(text.slice(i + q.length));
+  }
+
+  function showSuggestions(){
+    $("results").style.display = "none"; $("sug").style.display = "block";
+    const q = $("q").value.trim(), ql = q.toLowerCase();
+    if(!q){
+      const r = recent();
+      $("sug").innerHTML = r.length
+        ? '<div class="head">Recent searches <a href="#" id="clr" style="float:right;color:var(--muted)">Clear</a></div>' + r.map(t => item(esc(t), t)).join("")
+        : '<div class="head">Search artworks, artists, cities and categories.</div>';
+      const c = $("clr"); if(c) c.onclick = e => { e.preventDefault(); clearRecent(); };
+      return;
+    }
+    const pool = [];
+    people.forEach(p => { pool.push({t:p.name, k:"Artist"}); if(p.city) pool.push({t:p.city, k:"City"}); });
+    works.forEach(w => pool.push({t:w.title, k:"Artwork"}));
+    cats.forEach(c => pool.push({t:c, k:"Category"}));
+    const seen = new Set([ql]), out = [];
+    pool.filter(x => x.t && x.t.toLowerCase().includes(ql))
+        .sort((a, b) => b.t.toLowerCase().startsWith(ql) - a.t.toLowerCase().startsWith(ql))
+        .forEach(x => { const k = x.t.toLowerCase(); if(!seen.has(k) && out.length < 8){ seen.add(k); out.push(x); } });
+    $("sug").innerHTML = item('<span class="m">' + esc(q) + '</span>', q) + out.map(x => item(hl(x.t, q), x.t, x.k)).join("");
+  }
+
+  const card = w => `<a class="card" href="index.html?art=${w.id}">
+    <div class="mat"><span class="tag">${esc(w.category)}${w.made_with_ai ? " · AI" : ""}</span>
+    <div class="foot"><div><b>${esc(w.title)}</b><small>${esc(nameOf(w.artist_id))}</small></div><span class="go">&#8599;</span></div>
+  </a>`;
+  const row = p => { const n = countOf(p.id); return `<a class="urow" href="artist.html?id=${p.id}">
+    <span class="uav">${p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc((p.name || "?").charAt(0).toUpperCase())}</span>
+    <span><b>${esc(p.name)}</b><small>${esc(p.city ? p.city + " · " : "")}${n} artwork${n===1?"":"s"}</small></span>
+    <span class="chev">&rsaquo;</span></a>`; };
+  const none = () => '<div class="empty" style="padding:50px 20px">Nothing found for &ldquo;' + esc(term) + '&rdquo;. Try another word or a category.</div>';
+
+  function showResults(){
+    $("sug").style.display = "none"; $("results").style.display = "block";
+    document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+    const q = term.toLowerCase();
+    const u = people.filter(p => has(p.name, q) || has(p.city, q) || has(p.bio, q));
+    const a = works.filter(w => has(w.title, q) || has(w.category, q) || has(w.description, q) || has(nameOf(w.artist_id), q));
+    let h = "";
+    if(tab === "users"){
+      h = u.length ? '<div class="list">' + u.map(row).join("") + '</div>' : none();
+    } else if(tab === "art"){
+      h = a.length ? '<div class="res"><div class="grid">' + a.map(card).join("") + '</div></div>' : none();
+    } else if(!u.length && !a.length){
+      h = none();
+    } else {
+      if(a.length) h += '<div class="res"><div class="grid">' + a.slice(0, 4).map(card).join("") + '</div></div>';
+      if(u.length) h += '<div class="sec">Users' + (u.length > 3 ? '<a href="#" id="all">View all &rsaquo;</a>' : '') + '</div><div class="list">' + u.slice(0, 3).map(row).join("") + '</div>';
+      if(a.length > 4) h += '<div class="sec">More artworks</div><div class="res"><div class="grid">' + a.slice(4).map(card).join("") + '</div></div>';
+    }
+    $("body").innerHTML = h;
+    const all = $("all"); if(all) all.onclick = e => { e.preventDefault(); tab = "users"; showResults(); };
+  }
+
+  function search(t){
+    t = (t || "").trim(); if(!t) return;
+    term = t; $("q").value = t; saveRecent(t); tab = "top";
+    try{ history.replaceState(null, "", "search.html?q=" + encodeURIComponent(t)); }catch(e){}
+    $("q").blur(); showResults();
+  }
+
+  $("q").oninput = showSuggestions;
+  $("q").onfocus = showSuggestions;
+  $("q").onkeydown = e => { if(e.key === "Enter"){ e.preventDefault(); search($("q").value); } };
+  $("go").onclick = () => search($("q").value);
+  $("sug").onclick = e => { const b = e.target.closest("button[data-v]"); if(b) search(b.dataset.v); };
+  $("tabs").onclick = e => { const t = e.target.dataset.t; if(!t) return; tab = t; showResults(); };
+  $("back").onclick = () => { if(history.length > 1) history.back(); else location.href = "index.html"; };
+
+  (async () => {
+    const a = await db.from("profiles").select("id,name,city,bio,username,avatar_url")
+    const b = await db.from("artworks").select("id,title,category,image_url,artist_id,description,made_with_ai")
+    if(a.error || b.error){ $("sug").innerHTML = '<div class="head">Could not load: ' + esc((a.error || b.error).message) + '</div>'; return; }
+    people = a.data || []; works = b.data || [];
+    const q0 = new URLSearchParams(location.search).get("q");
+    if(q0) search(q0); else { showSuggestions(); $("q").focus(); }
+  })();
+</script>
+  <script src="nav.js"></script>
+</body>
+</html>

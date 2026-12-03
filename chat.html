@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="chat">
+  <div class="chead">
+    <button class="back" id="back" aria-label="Back">&larr;</button>
+    <a class="who" id="who" href="#"><span class="hav" id="hav"></span><span><b id="hn"></b><small id="hu" style="display:block;color:var(--muted);font-size:.74rem"></small></span></a>
+    <button class="back" id="more" aria-label="More">&#8942;</button>
+  </div>
+  <div class="menu" id="menu"><button id="blk">Block</button><button id="rep">Report</button></div>
+  <div class="cmsgs" id="msgs"></div>
+  <div class="cbar" id="cbar"><textarea id="txt" rows="1" maxlength="1000" placeholder="Message..."></textarea><button class="btn" id="snd">Send</button></div>
+  <div class="cnote" id="cnote" style="display:none"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const other = new URLSearchParams(location.search).get("u");
+  let me = null, prof = null, msgs = [], lastId = 0, blocked = false, first = true;
+
+  const pair = () => "and(from_id.eq." + me + ",to_id.eq." + other + "),and(from_id.eq." + other + ",to_id.eq." + me + ")";
+  const label = ts => new Date(ts).toLocaleString([], {weekday:"short", hour:"2-digit", minute:"2-digit"});
+
+  function render(){
+    const box = $("msgs"), near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    let h = "", prev = 0;
+    msgs.forEach(m => {
+      const t = new Date(m.created_at).getTime();
+      if(!prev || t - prev > 1800000) h += '<div class="btime">' + esc(label(m.created_at)) + '</div>';
+      prev = t;
+      h += '<div class="bub ' + (m.from_id === me ? "me" : "them") + '">' + esc(m.body) + '</div>';
+    });
+    box.innerHTML = h || '<div class="cnote">No messages yet. Say hello.</div>';
+    if(near || first) box.scrollTop = box.scrollHeight;
+  }
+  function paintBlock(){
+    $("cbar").style.display = blocked ? "none" : "flex";
+    $("cnote").style.display = blocked ? "block" : "none";
+    $("cnote").textContent = "You blocked this person. Unblock them from the menu to send messages.";
+    $("blk").textContent = blocked ? "Unblock" : "Block";
+  }
+  const markRead = async () => { const r = await db.rpc("mark_read", {other}); if(r.error) alert("Could not mark as read: " + r.error.message); };
+
+  async function poll(){
+    if(document.hidden) return;
+    const r = await db.from("messages").select("*").or(pair()).gt("id", lastId).order("created_at", {ascending:true});
+    if(r.error || !r.data.length) return;
+    r.data.forEach(m => { if(!msgs.some(x => x.id === m.id)) msgs.push(m); });
+    lastId = Math.max(lastId, ...r.data.map(m => m.id));
+    render();
+    if(r.data.some(m => m.to_id === me)) markRead();
+  }
+
+  $("snd").onclick = async () => {
+    const body = $("txt").value.trim(); if(!body || blocked) return;
+    $("snd").disabled = true;
+    const r = await db.from("messages").insert({from_id:me, to_id:other, body}).select().single();
+    $("snd").disabled = false;
+    if(r.error){ alert("You can't message this person right now."); return; }
+    $("txt").value = "";
+    if(!msgs.some(x => x.id === r.data.id)) msgs.push(r.data);
+    lastId = Math.max(lastId, r.data.id); render();
+  };
+
+  $("blk").onclick = async () => {
+    $("menu").classList.remove("show");
+    if(blocked){
+      const r = await db.from("blocks").delete().eq("blocker_id", me).eq("blocked_id", other);
+      if(r.error){ alert(r.error.message); return; }
+      blocked = false;
+    } else {
+      if(!confirm("Block " + prof.name + "? You will not be able to message each other.")) return;
+      const r = await db.from("blocks").insert({blocker_id:me, blocked_id:other});
+      if(r.error){ alert(r.error.message); return; }
+      blocked = true;
+    }
+    paintBlock();
+  };
+  $("rep").onclick = async () => {
+    $("menu").classList.remove("show");
+    const why = prompt("Why are you reporting this person?"); if(!why || !why.trim()) return;
+    const r = await db.from("reports").insert({reporter_id:me, target_type:"profile", target_id:other, reason:why.trim().slice(0, 300)});
+    alert(r.error ? r.error.message : "Thank you. We will review this report.");
+  };
+  $("more").onclick = e => { e.stopPropagation(); $("menu").classList.toggle("show"); };
+  document.onclick = () => $("menu").classList.remove("show");
+  $("back").onclick = () => { if(history.length > 1) history.back(); else location.href = "inbox.html"; };
+
+  (async () => {
+    const s = (await db.auth.getSession()).data.session;
+    if(!s){ location.replace("login.html"); return; }
+    me = s.user.id;
+    if(!other || !UUID.test(other) || other === me){ location.replace("inbox.html"); return; }
+    const mine = await db.from("profiles").select("id").eq("id", me).maybeSingle();
+    if(!mine.data){ location.replace("edit.html"); return; }
+    const p = (await db.from("profiles").select("id,name,username,avatar_url").eq("id", other).maybeSingle()).data;
+    if(!p){ $("msgs").innerHTML = '<div class="cnote">This person was not found.</div>'; $("cbar").style.display = "none"; return; }
+    prof = p;
+    $("who").href = "artist.html?id=" + other;
+    $("hn").textContent = p.name; $("hu").textContent = p.username ? "@" + p.username : "";
+    $("hav").innerHTML = p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc(p.name.charAt(0).toUpperCase());
+    const b = await db.from("blocks").select("blocked_id").eq("blocker_id", me).eq("blocked_id", other).maybeSingle();
+    blocked = !!b.data; paintBlock();
+    const r = await db.from("messages").select("*").or(pair()).order("created_at", {ascending:true}).limit(300);
+    msgs = r.data || []; lastId = msgs.reduce((a, m) => Math.max(a, m.id), 0);
+    render(); first = false; markRead(); const pre = new URLSearchParams(location.search).get("m"); if(pre) $("txt").value = pre;
+    setInterval(poll, 5000);
+  })();
+</script>
+</body>
+</html>

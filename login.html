@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <a class="logo" href="index.html">Paletto<i></i></a>
+  <a class="navlink" style="margin:0" href="search.html">Search</a>
+</div>
+<div class="form">
+  <h2 style="font-size:1.8rem;font-weight:300;margin-top:30px">Welcome to Paletto</h2>
+  <p class="hint">Log in or create a free account to follow artists, save art and share your own.</p>
+  <form id="f">
+    <input id="em" type="email" placeholder="Email">
+    <input id="pw" type="password" placeholder="Password (6+ characters)">
+    <button class="btn">Log in</button>
+    <button class="btn alt" type="button" id="up">Create new account</button>
+  </form>
+  <p class="msg" id="msg"></p>
+<p class="hint">By creating an account you agree to the <a href="terms.html" style="text-decoration:underline">Terms and Privacy Policy</a>. You must be 13 or older.</p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  function say(t, bad){ const m = $("msg"); m.textContent = t; m.style.color = bad ? "#b00020" : "#2b7a3d"; }
+  async function go(signup){
+    const email = $("em").value.trim(), password = $("pw").value;
+    if(!email || password.length < 6) return say("Enter an email and a password of 6+ characters.", true);
+    say("Please wait...");
+    const r = signup ? await db.auth.signUp({email, password}) : await db.auth.signInWithPassword({email, password});
+    if(r.error) return say(r.error.message, true);
+    if(r.data.session) location.href = "me.html";
+    else say("Account created. Check your email to confirm, then log in.");
+  }
+  $("f").onsubmit = e => { e.preventDefault(); go(false); };
+  $("up").onclick = () => go(true);
+  db.auth.getSession().then(r => { if(r.data.session) location.href = "me.html"; });
+</script>
+</body>
+</html>

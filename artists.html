@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artists - Paletto</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <a class="logo" href="index.html">Paletto<i></i></a>
+  <a class="navlink" style="margin:0" href="search.html">Search</a>
+</div>
+<div class="sec" style="padding-top:22px;font-size:1.4rem;font-weight:300">Artists</div>
+<div class="list" id="list"><div class="empty" style="padding:40px">Loading...</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="rec.js"></script>
+<script>
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const list = document.getElementById("list");
+  (async () => {
+    const sess = (await db.auth.getSession()).data.session, me = sess ? sess.user.id : null;
+    const a = await db.from("profiles").select("id,name,username,city,avatar_url").order("created_at", {ascending:false});
+    const b = await db.from("artworks").select("id,artist_id,category,created_at");
+    if(a.error){ list.innerHTML = '<div class="empty">Could not load: ' + esc(a.error.message) + '</div>'; return; }
+    const profiles = a.data, works = b.data || [];
+    const sig = await Rec.signals(me), following = sig.following;
+
+    function row(p, note){
+      const n = works.filter(w => w.artist_id === p.id).length;
+      const sub = [p.username ? "@" + p.username : "", p.city || ""].filter(Boolean).join(" · ");
+      const av = p.avatar_url ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc((p.name || "?").charAt(0).toUpperCase());
+      const on = following.has(p.id);
+      const btn = p.id === me ? "" : '<button class="fbtn ' + (on ? "on" : "") + '" data-id="' + p.id + '">' + (on ? "Following" : "Follow") + '</button>';
+      return '<div class="urow"><a class="l" href="artist.html?id=' + p.id + '"><span class="uav">' + av + '</span><span><b>' + esc(p.name) + '</b><small>' + esc(sub) + (sub ? " · " : "") + n + ' artwork' + (n === 1 ? "" : "s") + '</small>' + (note ? '<small style="color:var(--brass)">' + esc(note) + '</small>' : "") + '</span></a>' + btn + '</div>';
+    }
+    function draw(){
+      const sug = Rec.artists(me, profiles, works, sig).slice(0, 5);
+      let h = "";
+      if(sug.length) h += '<div class="sec">Suggested for you</div>' + sug.map(x => row(x.p, x.why)).join("") + '<div class="sec">All artists</div>';
+      h += profiles.length ? profiles.map(p => row(p)).join("") : '<div class="empty">No artists yet.</div>';
+      list.innerHTML = h;
+    }
+    draw();
+
+    list.onclick = async e => {
+      const btn = e.target.closest(".fbtn"); if(!btn) return;
+      if(!me){ location.href = "login.html"; return; }
+      const id = btn.dataset.id; btn.disabled = true;
+      const on = following.has(id);
+      const r = on
+        ? await db.from("follows").delete().eq("follower_id", me).eq("artist_id", id)
+        : await db.from("follows").insert({follower_id:me, artist_id:id});
+      if(r.error) alert(r.error.message);
+      else if(on){ following.delete(id); sig.follows = sig.follows.filter(f => !(f.follower_id === me && f.artist_id === id)); }
+      else { following.add(id); sig.follows.push({follower_id:me, artist_id:id}); }
+      draw();
+    };
+  })();
+</script>
+<script src="nav.js"></script>
+</body>
+</html>
